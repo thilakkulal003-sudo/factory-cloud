@@ -1,74 +1,46 @@
-from flask import Flask, render_template_string, request, jsonify
-import datetime, os, json
-
+from flask import Flask, render_template_string, request, redirect, session, jsonify
+import os, datetime, json
 app = Flask(__name__)
-SECRET = "thilak-secret-123"
-DATA_FILE = "latest.json"
-latest = {"temps": [0]*8, "gases": [0]*4, "time": "No Data Yet", "status": "OFFLINE"}
-
-def load():
-    global latest
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE) as f:
-                latest = json.load(f)
-        except: pass
-load()
-
-DASHBOARD = """
-<html><head><title>Factory Dashboard</title><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>body{background:#1a1a2e;color:white;font-family:Arial;padding:20px}
-.grid{display:flex;flex-wrap:wrap;gap:15px;justify-content:center}
-.card{background:white;color:black;padding:20px;border-radius:12px;width:140px;text-align:center}
-.val{font-size:26px;font-weight:bold;color:blue}.gas .val{color:green}
-.badge{padding:8px 15px;border-radius:20px;font-weight:bold}
-.live{background:#00ff00;color:black}.off{background:#ff4444;color:white}
-</style><script>
-setInterval(()=>{fetch('/api/data').then(r=>r.json()).then(d=>{
- document.getElementById('time').innerText=d.time;
- document.getElementById('status').innerText=d.status;
- document.getElementById('status').className='badge '+(d.status=='LIVE'?'live':'off');
- for(let i=0;i<8;i++) document.getElementById('t'+i).innerText=d.temps[i]+' C';
- document.getElementById('g0').innerText=d.gases[0];
- document.getElementById('g1').innerText=d.gases[1];
- document.getElementById('g2').innerText=d.gases[2];
- document.getElementById('g3').innerText=d.gases[3];
-})},2000);
-</script></head><body>
-<h1 style="text-align:center">MY FACTORY MONITORING</h1>
-<p style="text-align:center"><span id="status" class="badge">--</span> | Last Updated: <span id="time">--</span></p>
-<h2 style="text-align:center;color:yellow">TEMPERATURE - 8 SENSORS - REAL DATA</h2><div class="grid">
-{% for i in range(8) %}<div class="card"><h3>Temp {{i+1}}</h3><div class="val" id="t{{i}}">--</div></div>{% endfor %}</div>
-<h2 style="text-align:center;color:yellow">GAS - CO2 / CO / O2 / HUMIDITY</h2><div class="grid">
-{% for i in range(4) %}<div class="card gas"><h3>{{ ['CO2','CO','O2','Humidity'][i] }}</h3><div class="val" id="g{{i}}">--</div></div>{% endfor %}</div>
-<p style="text-align:center;color:#aaa">If OFFLINE - Showing LAST REAL Data Before PC Shutdown</p>
-</body></html>
-"""
-
-@app.route("/")
+app.secret_key = "myfactory123"
+USER_FILE = "users.json"
+PUSH_KEY = "aremozen123"
+DEFAULT_USER = {"username": "Thilak@003", "password": "thilak@1234"}
+def load_user():
+    if os.path.exists(USER_FILE):
+        with open(USER_FILE) as f: return json.load(f)
+    with open(USER_FILE,"w") as f: json.dump(DEFAULT_USER,f)
+    return DEFAULT_USER
+latest = {"temps":[0]*8,"gases":[0]*4,"time":"Waiting..."}
+LOGIN = """<html><body style="background:#1a1a2e;color:white;text-align:center;padding-top:100px;font-family:Arial"><h2>FACTORY LOGIN</h2><form method="post"><input name="username" placeholder="Login ID" style="padding:12px;width:250px"><br><br><input name="password" type="password" placeholder="Password" style="padding:12px;width:250px"><br><br><button style="padding:12px 40px;background:#00ffcc;font-weight:bold">LOGIN</button></form><p style="color:red">{{msg}}</p></body></html>"""
+DASH = """<html><body style="background:#1a1a2e;color:white;font-family:Arial;padding:20px"><h1 style="text-align:center">MY FACTORY MONITORING</h1><p style="text-align:center">Last: <span id="time">--</span> | <a href="/logout" style="color:#00ffcc">Logout</a></p><div id="data" style="text-align:center;font-size:20px"></div><script>setInterval(()=>{fetch('/api/data').then(r=>r.json()).then(d=>{document.getElementById('time').innerText=d.time;document.getElementById('data').innerText='Temps: '+d.temps.join(', ')+' | Gases: '+d.gases.join(', ')})},2000)</script></body></html>"""
+@app.route("/", methods=["GET","POST"])
+def login():
+    user=load_user()
+    if request.method=="POST":
+        if request.form.get("username")==user["username"] and request.form.get("password")==user["password"]:
+            session["user"]=user["username"]
+            return redirect("/dashboard")
+        return render_template_string(LOGIN,msg="Wrong ID or Password!")
+    return render_template_string(LOGIN,msg="")
+@app.route("/dashboard")
 def dash():
-    return render_template_string(DASHBOARD)
-
+    if "user" not in session: return redirect("/")
+    return render_template_string(DASH)
 @app.route("/api/data")
 def api():
-    try:
-        last = datetime.datetime.strptime(latest["time"], "%Y-%m-%d %H:%M:%S")
-        diff = (datetime.datetime.now() - last).total_seconds()
-        latest["status"] = "LIVE" if diff < 10 else "OFFLINE"
-    except: latest["status"] = "OFFLINE"
+    if "user" not in session: return jsonify({"error":"login"})
     return jsonify(latest)
-
-@app.route("/push", methods=["POST"])
+@app.route("/api/push", methods=["POST"])
 def push():
-    data = request.json
-    if data.get("secret") != SECRET:
-        return jsonify({"error": "wrong secret"}), 403
-    global latest
-    latest = {"temps": data["temps"], "gases": data["gases"], "time": data["time"], "status": "LIVE"}
-    with open(DATA_FILE, "w") as f:
-        json.dump(latest, f)
-    return jsonify({"ok": True})
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port)
+    data=request.get_json()
+    if not data or data.get("key")!=PUSH_KEY: return jsonify({"ok":False}),403
+    latest["temps"]=data.get("temps",[0]*8)
+    latest["gases"]=data.get("gases",[0]*4)
+    latest["time"]=datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return jsonify({"ok":True})
+@app.route("/logout")
+def logout():
+    session.clear(); return redirect("/")
+if __name__=="__main__":
+    port=int(os.environ.get("PORT",5000))
+    app.run(host="0.0.0.0",port=port)
